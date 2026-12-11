@@ -4,6 +4,7 @@ local CoreGui = game:GetService("CoreGui")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
+local Lighting = game:GetService("Lighting")
 
 local UNLISTED_ONLY_IN_UNLISTED_TAB = false
 
@@ -135,7 +136,7 @@ local function categorize(data, source)
 end
 
 -- ==========================================
--- SPAWNING (based on the inspect/spawn script)
+-- SPAWNING
 -- ==========================================
 local function deepPrint(t, indent)
 	indent = indent or 0
@@ -255,6 +256,96 @@ local function spawnAndInspectAsset(targetAssetId)
 	end
 
 	print("Spawned " .. spawned .. " items into Workspace folder: " .. spawnFolder.Name)
+	return true
+end
+
+-- ==========================================
+-- SAVING (model file + _ItemData txt)
+-- ==========================================
+local function deepPrintToString(t, indent)
+	indent = indent or 0
+	local prefix = string.rep("  ", indent)
+	if typeof(t) ~= "table" then
+		return prefix .. tostring(t) .. "\n"
+	end
+	local output = ""
+	for k, v in pairs(t) do
+		if typeof(v) == "table" then
+			output ..= prefix .. tostring(k) .. " = {\n"
+			output ..= deepPrintToString(v, indent + 1)
+			output ..= prefix .. "}\n"
+		else
+			output ..= prefix .. tostring(k) .. " = " .. tostring(v) .. "\n"
+		end
+	end
+	return output
+end
+
+local function saveAsset(itemKey, catalogData)
+	local safeName = (string.gsub(itemKey, "&", "_"))
+	local modelFile = safeName                 -- header + pieces: NO _ItemData
+	local dataFile = safeName .. "_ItemData"   -- buyableassets info: _ItemData
+
+	local ok, result = invokeRF(remotes.GetDetailedAsset, itemKey, nil, true)
+	if not ok or typeof(result) ~= "table" then
+		warn("Save failed: no asset data for", itemKey)
+		return false
+	end
+
+	-- 1) _ItemData txt: detailed asset data + the BuyableAssets entry
+	local content = "--- Detailed Asset Data for ID: " .. itemKey .. " ---\n"
+	content ..= deepPrintToString(result, 1)
+	if typeof(catalogData) == "table" then
+		content ..= "\n--- BuyableAssets entry ---\n"
+		content ..= deepPrintToString(catalogData, 1)
+	end
+	local wrote, err = pcall(function()
+		writefile(dataFile .. ".txt", content)
+	end)
+	if not wrote then
+		warn("writefile failed:", err)
+		return false
+	end
+	print("Saved " .. dataFile .. ".txt")
+
+	-- 2) model file (header + pieces) via XRecreator
+	local cloneOk, cloneErr = pcall(function()
+		local clone = result.ItemModels[1].Parent.Parent:Clone()
+		for _, v in ipairs(Lighting:GetDescendants()) do
+			if v:IsA("Folder") or v:IsA("Model") then
+				v:Destroy()
+			end
+		end
+		clone.Parent = Lighting
+	end)
+	if not cloneOk then
+		warn("Could not clone item models:", cloneErr)
+		return false
+	end
+
+	if not getgenv().XRecreator then
+		local loaded, loadErr = pcall(function()
+			loadstring(game:HttpGet("https://raw.githubusercontent.com/Xane123/Roblox-Scripts/main/API_Recreation.luau"))()
+		end)
+		if not loaded then
+			warn("The Recreation API couldn't initialize: " .. tostring(loadErr))
+			return false
+		end
+	end
+
+	local saved, saveErr = pcall(function()
+		getgenv().XRecreator.ActivateAPI(true)
+		getgenv().XRecreator.Select("set", { Lighting })
+		getgenv().XRecreator.Save(modelFile, true)
+		task.wait(1)
+		getgenv().XRecreator.ActivateAPI(false)
+	end)
+	if not saved then
+		warn("XRecreator save failed:", saveErr)
+		return false
+	end
+
+	print("Saved model as " .. modelFile)
 	return true
 end
 
@@ -473,7 +564,7 @@ layout.CellPadding = UDim2.new(0, 9, 0, 9)
 layout.SortOrder = Enum.SortOrder.Name
 layout.Parent = gridScroll
 
--- Footer: item id box + icon id box + spawn button
+-- Footer: item id box + icon id box + spawn + save
 local footer = Instance.new("Frame")
 footer.Size = UDim2.new(1, -28, 0, 30)
 footer.Position = UDim2.new(0, 14, 1, -40)
@@ -508,12 +599,12 @@ local function makeCopyBox(xScale, xOff, wScale, wOff, placeholder)
 	return box
 end
 
-local idBox = makeCopyBox(0, 0, 0.4, -3, "Item ID (click an item)")
-local iconBox = makeCopyBox(0.4, 3, 0.35, -6, "Icon ID")
+local idBox = makeCopyBox(0, 0, 0.32, -3, "Item ID (click an item)")
+local iconBox = makeCopyBox(0.32, 3, 0.26, -6, "Icon ID")
 
 local spawnBtn = Instance.new("TextButton")
-spawnBtn.Size = UDim2.new(0.25, -3, 1, 0)
-spawnBtn.Position = UDim2.new(0.75, 3, 0, 0)
+spawnBtn.Size = UDim2.new(0.21, -4, 1, 0)
+spawnBtn.Position = UDim2.new(0.58, 3, 0, 0)
 spawnBtn.BackgroundColor3 = PAL.Rose
 spawnBtn.BorderSizePixel = 0
 spawnBtn.Text = "Spawn"
@@ -523,6 +614,20 @@ spawnBtn.TextSize = 12
 spawnBtn.AutoButtonColor = true
 spawnBtn.Parent = footer
 round(spawnBtn, 99)
+
+local saveBtn = Instance.new("TextButton")
+saveBtn.Size = UDim2.new(0.21, -4, 1, 0)
+saveBtn.Position = UDim2.new(0.79, 3, 0, 0)
+saveBtn.BackgroundColor3 = PAL.CardActive
+saveBtn.BorderSizePixel = 0
+saveBtn.Text = "Save"
+saveBtn.TextColor3 = PAL.RoseSoft
+saveBtn.Font = Enum.Font.GothamBold
+saveBtn.TextSize = 12
+saveBtn.AutoButtonColor = true
+saveBtn.Parent = footer
+round(saveBtn, 99)
+stroke(saveBtn, PAL.Rose, 1)
 
 local isMini = false
 minBtn.MouseButton1Click:Connect(function()
@@ -608,6 +713,7 @@ local function selectItem(entry)
 	iconBox.Text = entry.Icon.Image ~= "" and entry.Icon.Image or "No icon"
 end
 
+-- Spawn button
 local spawning = false
 spawnBtn.MouseButton1Click:Connect(function()
 	if spawning then
@@ -628,6 +734,30 @@ spawnBtn.MouseButton1Click:Connect(function()
 		task.wait(1.2)
 		spawnBtn.Text = "Spawn"
 		spawning = false
+	end)
+end)
+
+-- Save button
+local saving = false
+saveBtn.MouseButton1Click:Connect(function()
+	if saving then
+		return
+	end
+	if not selected then
+		saveBtn.Text = "Select item"
+		task.delay(1.2, function()
+			saveBtn.Text = "Save"
+		end)
+		return
+	end
+	saving = true
+	saveBtn.Text = "Saving..."
+	task.spawn(function()
+		local ok, result = pcall(saveAsset, selected.Key, selected.Data)
+		saveBtn.Text = (ok and result) and "Saved!" or "Failed"
+		task.wait(1.5)
+		saveBtn.Text = "Save"
+		saving = false
 	end)
 end)
 
@@ -688,6 +818,7 @@ local function makeCard(key, data, category)
 		Stroke = st,
 		Icon = icon,
 		Key = key,
+		Data = data,
 		Tabs = tabs,
 		SearchText = string.lower(key .. " " .. displayName),
 	}
@@ -745,13 +876,31 @@ local function addItem(k, v, source, seen)
 	makeCard(key, v, categorize(v, source))
 end
 
+-- a category table (like BuyableAssets.Accessories) only contains other tables
+local function isCategoryTable(k, v)
+	if SOURCE_CATEGORIES[k] then
+		return true
+	end
+	if v.Icon ~= nil or v.EquipsTo ~= nil or v.Price ~= nil then
+		return false
+	end
+	local any = false
+	for _, child in pairs(v) do
+		if type(child) ~= "table" then
+			return false
+		end
+		any = true
+	end
+	return any
+end
+
 local function collect(res, seen)
 	local count = 0
 	for k, v in pairs(res) do
 		if type(v) == "table" then
-			if SOURCE_CATEGORIES[k] and v.Icon == nil then
+			if isCategoryTable(k, v) then
 				for name, data in pairs(v) do
-					addItem(name, data, k, seen)
+					addItem(name, data, tostring(k), seen)
 					count += 1
 				end
 			else
@@ -767,22 +916,37 @@ local function loadCatalog()
 	local seen = {}
 	local total = 0
 
-	local mod = findRemote("BuyableAssets")
-	if mod and mod:IsA("ModuleScript") then
-		local ok, res = pcall(require, mod)
-		if ok and type(res) == "table" then
+	-- 1) GetDetailedAsset with no arguments returns the BuyableAssets module
+	local attempts = {
+		function() return invokeRF(remotes.GetDetailedAsset) end,
+		function() return invokeRF(remotes.GetDetailedAsset, nil, nil, true) end,
+		function() return invokeRF(remotes.GetDetailedAssets) end,
+		function() return invokeRF(remotes.GetInventoryCategoryItems) end,
+	}
+
+	for _, attempt in ipairs(attempts) do
+		local ok, res = attempt()
+		if ok and type(res) == "table" and next(res) ~= nil then
+			local keys = {}
+			for k in pairs(res) do
+				table.insert(keys, tostring(k))
+			end
+			print("[ItemBrowser] top-level keys:", table.concat(keys, ", "))
+
 			total = collect(res, seen)
+			if total > 0 then
+				break
+			end
 		end
 	end
 
+	-- 2) last resort: require the module directly if it's visible to the client
 	if total == 0 then
-		for _, rf in ipairs({ remotes.GetDetailedAssets, remotes.GetInventoryCategoryItems }) do
-			local ok, res = invokeRF(rf)
-			if ok and type(res) == "table" and next(res) ~= nil then
+		local mod = findRemote("BuyableAssets")
+		if mod and mod:IsA("ModuleScript") then
+			local ok, res = pcall(require, mod)
+			if ok and type(res) == "table" then
 				total = collect(res, seen)
-				if total > 0 then
-					break
-				end
 			end
 		end
 	end
