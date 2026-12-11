@@ -395,13 +395,20 @@ screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.DisplayOrder = 999999
 screenGui.Parent = parentTarget
 
-local SIZE_FULL = UDim2.new(0, 490, 0, 560)
+-- window height shrinks to fit shorter screens so the bottom buttons are never cut off
+local viewportY = 800
+pcall(function()
+	viewportY = workspace.CurrentCamera.ViewportSize.Y
+end)
+local FRAME_H = math.clamp(viewportY - 60, 420, 600)
+
+local SIZE_FULL = UDim2.new(0, 490, 0, FRAME_H)
 local SIZE_MINI = UDim2.new(0, 280, 0, 44)
 
 local frame = Instance.new("Frame")
 frame.Name = "ItemBrowser"
 frame.Size = SIZE_FULL
-frame.Position = UDim2.new(0.5, -245, 0.5, -280)
+frame.Position = UDim2.new(0.5, -245, 0.5, -math.floor(FRAME_H / 2))
 frame.BackgroundColor3 = PAL.Bg
 frame.BorderSizePixel = 0
 frame.Active = true
@@ -537,9 +544,9 @@ tabLayout.Padding = UDim.new(0, 6)
 tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.Parent = tabBar
 
--- Grid of Item Name + Icon Cards
+-- Grid of Item Name + Icon Cards (leaves room at the bottom for the 2-row footer)
 local gridScroll = Instance.new("ScrollingFrame")
-gridScroll.Size = UDim2.new(1, -28, 1, -218)
+gridScroll.Size = UDim2.new(1, -28, 1, -246)
 gridScroll.Position = UDim2.new(0, 14, 0, 166)
 gridScroll.BackgroundColor3 = PAL.Surface
 gridScroll.BorderSizePixel = 0
@@ -564,16 +571,16 @@ layout.CellPadding = UDim2.new(0, 9, 0, 9)
 layout.SortOrder = Enum.SortOrder.Name
 layout.Parent = gridScroll
 
--- Footer: item id box + icon id box + spawn + save
+-- Footer: row 1 = item id + icon id boxes, row 2 = Spawn + Save buttons
 local footer = Instance.new("Frame")
-footer.Size = UDim2.new(1, -28, 0, 30)
-footer.Position = UDim2.new(0, 14, 1, -40)
+footer.Size = UDim2.new(1, -28, 0, 66)
+footer.Position = UDim2.new(0, 14, 1, -74)
 footer.BackgroundTransparency = 1
 footer.Parent = frame
 
 local function makeCopyBox(xScale, xOff, wScale, wOff, placeholder)
 	local holder = Instance.new("Frame")
-	holder.Size = UDim2.new(wScale, wOff, 1, 0)
+	holder.Size = UDim2.new(wScale, wOff, 0, 30)
 	holder.Position = UDim2.new(xScale, xOff, 0, 0)
 	holder.BackgroundColor3 = PAL.Surface
 	holder.BorderSizePixel = 0
@@ -599,31 +606,31 @@ local function makeCopyBox(xScale, xOff, wScale, wOff, placeholder)
 	return box
 end
 
-local idBox = makeCopyBox(0, 0, 0.32, -3, "Item ID (click an item)")
-local iconBox = makeCopyBox(0.32, 3, 0.26, -6, "Icon ID")
+local idBox = makeCopyBox(0, 0, 0.5, -3, "Item ID (click an item)")
+local iconBox = makeCopyBox(0.5, 3, 0.5, -3, "Icon ID")
 
 local spawnBtn = Instance.new("TextButton")
-spawnBtn.Size = UDim2.new(0.21, -4, 1, 0)
-spawnBtn.Position = UDim2.new(0.58, 3, 0, 0)
+spawnBtn.Size = UDim2.new(0.5, -3, 0, 30)
+spawnBtn.Position = UDim2.new(0, 0, 0, 36)
 spawnBtn.BackgroundColor3 = PAL.Rose
 spawnBtn.BorderSizePixel = 0
 spawnBtn.Text = "Spawn"
 spawnBtn.TextColor3 = PAL.Bg
 spawnBtn.Font = Enum.Font.GothamBold
-spawnBtn.TextSize = 12
+spawnBtn.TextSize = 13
 spawnBtn.AutoButtonColor = true
 spawnBtn.Parent = footer
 round(spawnBtn, 99)
 
 local saveBtn = Instance.new("TextButton")
-saveBtn.Size = UDim2.new(0.21, -4, 1, 0)
-saveBtn.Position = UDim2.new(0.79, 3, 0, 0)
+saveBtn.Size = UDim2.new(0.5, -3, 0, 30)
+saveBtn.Position = UDim2.new(0.5, 3, 0, 36)
 saveBtn.BackgroundColor3 = PAL.CardActive
 saveBtn.BorderSizePixel = 0
 saveBtn.Text = "Save"
 saveBtn.TextColor3 = PAL.RoseSoft
 saveBtn.Font = Enum.Font.GothamBold
-saveBtn.TextSize = 12
+saveBtn.TextSize = 13
 saveBtn.AutoButtonColor = true
 saveBtn.Parent = footer
 round(saveBtn, 99)
