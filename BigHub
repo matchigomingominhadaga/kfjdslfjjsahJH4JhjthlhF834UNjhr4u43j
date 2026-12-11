@@ -1,0 +1,649 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local UNLISTED_ONLY_IN_UNLISTED_TAB = false
+
+local player = Players.LocalPlayer
+local playerGui = (player and player:FindFirstChildOfClass("PlayerGui"))
+	or (player and player:WaitForChild("PlayerGui", 5))
+local parentTarget = playerGui or CoreGui
+
+pcall(function()
+	local old = parentTarget:FindFirstChild("RHAssetLoaderUI")
+	if old then
+		old:Destroy()
+	end
+end)
+
+-- ==========================================
+-- ICON & CATALOG SEARCH ENGINE
+-- ==========================================
+local function findRemote(name)
+	local ok, inst = pcall(function()
+		return ReplicatedStorage:FindFirstChild(name, true)
+	end)
+	return ok and inst or nil
+end
+
+local remotes = {
+	GetDetailedAssets = findRemote("GetDetailedAssets"),
+	GetInventoryCategoryItems = findRemote("GetInventoryCategoryItems"),
+	FetchAssetIcon = findRemote("FetchAssetIcon"),
+	GetAssetIcons = findRemote("GetAssetIcons"),
+}
+
+local function invokeRF(rf, ...)
+	if rf and rf:IsA("RemoteFunction") then
+		return pcall(function(...)
+			return rf:InvokeServer(...)
+		end, ...)
+	end
+	return false, nil
+end
+
+local function formatIcon(raw)
+	if typeof(raw) == "number" then
+		return "rbxassetid://" .. tostring(raw)
+	elseif typeof(raw) == "string" and raw ~= "" then
+		if raw:match("^rbxassetid://") or raw:match("^https?://") then
+			return raw
+		end
+		if tonumber(raw) then
+			return "rbxassetid://" .. raw
+		end
+	end
+	return ""
+end
+
+local function fetchIcon(itemId, itemData)
+	if type(itemData) == "table" then
+		local direct = formatIcon(itemData.Icon or itemData.Image or itemData.IconId or itemData.ImageId)
+		if direct ~= "" then
+			return direct
+		end
+	end
+	local ok1, res1 = invokeRF(remotes.FetchAssetIcon, itemId)
+	if ok1 and res1 then
+		local img = type(res1) == "table" and formatIcon(res1.Icon or res1.Image or res1[1]) or formatIcon(res1)
+		if img ~= "" then
+			return img
+		end
+	end
+	local ok2, res2 = invokeRF(remotes.GetAssetIcons, { itemId })
+	if ok2 and type(res2) == "table" then
+		local entry = res2[itemId] or res2[tostring(itemId)] or res2[1]
+		local img = type(entry) == "table" and formatIcon(entry.Icon or entry.Image) or formatIcon(entry)
+		if img ~= "" then
+			return img
+		end
+	end
+	return ""
+end
+
+-- ==========================================
+-- CATEGORY LOGIC
+-- ==========================================
+local TAB_ORDER = {
+	"All",
+	"Accessory",
+	"Hair Accessories",
+	"Wings",
+	"HeelMorphs",
+	"Mermaid Tail",
+	"Skirts",
+	"Misc",
+	"Unlisted Items",
+}
+
+local SOURCE_CATEGORIES = {
+	Accessories = true,
+	HeelMorphs = true,
+	Skirts = true,
+	Wings = true,
+}
+
+local function hasSubfolder(data, wanted)
+	local sf = data.Subfolder
+	if type(sf) == "string" then
+		return sf == wanted
+	elseif type(sf) == "table" then
+		for _, v in pairs(sf) do
+			if v == wanted then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function categorize(data, source)
+	if source == "HeelMorphs" then
+		return data.IsMermaid == true and "Mermaid Tail" or "HeelMorphs"
+	elseif source == "Skirts" then
+		return "Skirts"
+	elseif source == "Wings" then
+		return "Wings"
+	elseif source == "Accessories" then
+		return hasSubfolder(data, "HairAccessories") and "Hair Accessories" or "Accessory"
+	end
+	return "Misc"
+end
+
+-- ==========================================
+-- MIDNIGHT VIOLET & ROSE UI
+-- ==========================================
+local PAL = {
+	Bg = Color3.fromRGB(18, 15, 29),
+	Surface = Color3.fromRGB(28, 23, 44),
+	Card = Color3.fromRGB(36, 30, 56),
+	CardHover = Color3.fromRGB(48, 40, 74),
+	CardActive = Color3.fromRGB(68, 34, 58),
+	Border = Color3.fromRGB(63, 52, 94),
+	Rose = Color3.fromRGB(251, 113, 133),
+	RoseSoft = Color3.fromRGB(253, 164, 175),
+	Text = Color3.fromRGB(248, 246, 255),
+	Sub = Color3.fromRGB(176, 168, 204),
+	Muted = Color3.fromRGB(122, 114, 150),
+}
+
+local function round(inst, px)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, px)
+	c.Parent = inst
+	return c
+end
+
+local function stroke(inst, col, thick)
+	local s = Instance.new("UIStroke")
+	s.Color = col or PAL.Border
+	s.Thickness = thick or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = inst
+	return s
+end
+
+local function tween(inst, t, goal)
+	local tw = TweenService:Create(inst, TweenInfo.new(t, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal)
+	tw:Play()
+	return tw
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "RHAssetLoaderUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.DisplayOrder = 999999
+screenGui.Parent = parentTarget
+
+local SIZE_FULL = UDim2.new(0, 490, 0, 540)
+local SIZE_MINI = UDim2.new(0, 280, 0, 44)
+
+local frame = Instance.new("Frame")
+frame.Name = "ItemBrowser"
+frame.Size = SIZE_FULL
+frame.Position = UDim2.new(0.5, -245, 0.5, -270)
+frame.BackgroundColor3 = PAL.Bg
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.ClipsDescendants = true
+frame.Parent = screenGui
+round(frame, 18)
+stroke(frame, PAL.Border, 1.4)
+
+-- Header
+local head = Instance.new("Frame")
+head.Size = UDim2.new(1, 0, 0, 44)
+head.BackgroundColor3 = PAL.Surface
+head.BorderSizePixel = 0
+head.Parent = frame
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -155, 1, 0)
+title.Position = UDim2.new(0, 16, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "Item & Icon Search"
+title.TextColor3 = PAL.Text
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = head
+
+local countTag = Instance.new("TextLabel")
+countTag.Size = UDim2.new(0, 74, 0, 22)
+countTag.Position = UDim2.new(1, -142, 0.5, -11)
+countTag.BackgroundColor3 = PAL.Card
+countTag.Text = "0 items"
+countTag.TextColor3 = PAL.RoseSoft
+countTag.Font = Enum.Font.GothamBold
+countTag.TextSize = 11
+countTag.Parent = head
+round(countTag, 99)
+stroke(countTag, PAL.Border, 1)
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 26, 0, 26)
+minBtn.Position = UDim2.new(1, -60, 0.5, -13)
+minBtn.BackgroundColor3 = PAL.Card
+minBtn.Text = "—"
+minBtn.TextColor3 = PAL.Text
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 12
+minBtn.Parent = head
+round(minBtn, 99)
+stroke(minBtn, PAL.Border, 1)
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 26, 0, 26)
+closeBtn.Position = UDim2.new(1, -30, 0.5, -13)
+closeBtn.BackgroundColor3 = Color3.fromRGB(159, 18, 57)
+closeBtn.Text = "✕"
+closeBtn.TextColor3 = PAL.Text
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 12
+closeBtn.Parent = head
+round(closeBtn, 99)
+
+do
+	local dragging, dragInput, dragStart, origin
+	head.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = inp.Position
+			origin = frame.Position
+			inp.Changed:Connect(function()
+				if inp.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+	head.InputChanged:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+			dragInput = inp
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(inp)
+		if dragging and inp == dragInput then
+			local delta = inp.Position - dragStart
+			frame.Position = UDim2.new(origin.X.Scale, origin.X.Offset + delta.X, origin.Y.Scale, origin.Y.Offset + delta.Y)
+		end
+	end)
+end
+
+-- Pill Search Bar
+local searchPill = Instance.new("Frame")
+searchPill.Size = UDim2.new(1, -28, 0, 38)
+searchPill.Position = UDim2.new(0, 14, 0, 54)
+searchPill.BackgroundColor3 = PAL.Surface
+searchPill.BorderSizePixel = 0
+searchPill.Parent = frame
+round(searchPill, 99)
+local sStroke = stroke(searchPill, PAL.Border, 1.2)
+
+local searchInput = Instance.new("TextBox")
+searchInput.Size = UDim2.new(1, -24, 1, 0)
+searchInput.Position = UDim2.new(0, 12, 0, 0)
+searchInput.BackgroundTransparency = 1
+searchInput.PlaceholderText = "Search item name..."
+searchInput.PlaceholderColor3 = PAL.Muted
+searchInput.Text = ""
+searchInput.ClearTextOnFocus = false
+searchInput.TextColor3 = PAL.Text
+searchInput.Font = Enum.Font.Gotham
+searchInput.TextSize = 13
+searchInput.TextXAlignment = Enum.TextXAlignment.Left
+searchInput.Parent = searchPill
+
+searchInput.Focused:Connect(function()
+	tween(sStroke, 0.12, { Color = PAL.Rose })
+end)
+searchInput.FocusLost:Connect(function()
+	tween(sStroke, 0.12, { Color = PAL.Border })
+end)
+
+-- Category Tabs
+local tabBar = Instance.new("ScrollingFrame")
+tabBar.Name = "Tabs"
+tabBar.Size = UDim2.new(1, -28, 0, 32)
+tabBar.Position = UDim2.new(0, 14, 0, 100)
+tabBar.BackgroundTransparency = 1
+tabBar.BorderSizePixel = 0
+tabBar.ScrollBarThickness = 3
+tabBar.ScrollBarImageColor3 = PAL.Rose
+tabBar.ScrollingDirection = Enum.ScrollingDirection.X
+tabBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+tabBar.CanvasSize = UDim2.new(0, 0, 0, 0)
+tabBar.Parent = frame
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 6)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.Parent = tabBar
+
+-- Grid of Item Name + Icon Cards
+local gridScroll = Instance.new("ScrollingFrame")
+gridScroll.Size = UDim2.new(1, -28, 1, -188)
+gridScroll.Position = UDim2.new(0, 14, 0, 140)
+gridScroll.BackgroundColor3 = PAL.Surface
+gridScroll.BorderSizePixel = 0
+gridScroll.ScrollBarThickness = 4
+gridScroll.ScrollBarImageColor3 = PAL.Rose
+gridScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+gridScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+gridScroll.Parent = frame
+round(gridScroll, 14)
+stroke(gridScroll, PAL.Border, 1)
+
+local gridPad = Instance.new("UIPadding")
+gridPad.PaddingTop = UDim.new(0, 10)
+gridPad.PaddingBottom = UDim.new(0, 10)
+gridPad.PaddingLeft = UDim.new(0, 10)
+gridPad.PaddingRight = UDim.new(0, 10)
+gridPad.Parent = gridScroll
+
+local layout = Instance.new("UIGridLayout")
+layout.CellSize = UDim2.new(0, 106, 0, 116)
+layout.CellPadding = UDim2.new(0, 9, 0, 9)
+layout.SortOrder = Enum.SortOrder.Name
+layout.Parent = gridScroll
+
+-- Footer: copyable textboxes (Item ID + Icon ID)
+local footer = Instance.new("Frame")
+footer.Size = UDim2.new(1, -28, 0, 30)
+footer.Position = UDim2.new(0, 14, 1, -38)
+footer.BackgroundTransparency = 1
+footer.Parent = frame
+
+local function makeCopyBox(xScale, xOff, wScale, wOff, placeholder)
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(wScale, wOff, 1, 0)
+	holder.Position = UDim2.new(xScale, xOff, 0, 0)
+	holder.BackgroundColor3 = PAL.Surface
+	holder.BorderSizePixel = 0
+	holder.Parent = footer
+	round(holder, 99)
+	stroke(holder, PAL.Border, 1)
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(1, -20, 1, 0)
+	box.Position = UDim2.new(0, 10, 0, 0)
+	box.BackgroundTransparency = 1
+	box.Text = ""
+	box.PlaceholderText = placeholder
+	box.PlaceholderColor3 = PAL.Muted
+	box.TextColor3 = PAL.Sub
+	box.Font = Enum.Font.GothamMedium
+	box.TextSize = 11
+	box.TextXAlignment = Enum.TextXAlignment.Left
+	box.ClearTextOnFocus = false
+	box.TextEditable = false -- selectable + copyable, not editable
+	box.TextTruncate = Enum.TextTruncate.AtEnd
+	box.Parent = holder
+	return box
+end
+
+local nameBox = makeCopyBox(0, 0, 0.5, -3, "Item ID (click an item)")
+local iconBox = makeCopyBox(0.5, 3, 0.5, -3, "Icon ID")
+
+local isMini = false
+minBtn.MouseButton1Click:Connect(function()
+	isMini = not isMini
+	tween(frame, 0.2, { Size = isMini and SIZE_MINI or SIZE_FULL })
+	minBtn.Text = isMini and "+" or "—"
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	screenGui:Destroy()
+end)
+
+-- ==========================================
+-- STATE / FILTERING
+-- ==========================================
+local items = {}
+local selected = nil
+local activeTab = "All"
+local tabButtons = {}
+
+local function refreshFilter()
+	local q = string.lower(searchInput.Text)
+	local shown = 0
+	for _, entry in ipairs(items) do
+		local tabOk = entry.Tabs[activeTab] == true
+		local searchOk = (q == "" or string.find(entry.SearchText, q, 1, true) ~= nil)
+		local vis = tabOk and searchOk
+		entry.Card.Visible = vis
+		if vis then
+			shown += 1
+		end
+	end
+	countTag.Text = tostring(shown) .. " items"
+end
+
+local function setTab(name)
+	activeTab = name
+	for tabName, btn in pairs(tabButtons) do
+		local on = tabName == name
+		tween(btn, 0.12, { BackgroundColor3 = on and PAL.CardActive or PAL.Card })
+		btn.TextColor3 = on and PAL.RoseSoft or PAL.Sub
+		local st = btn:FindFirstChildOfClass("UIStroke")
+		if st then
+			tween(st, 0.12, { Color = on and PAL.Rose or PAL.Border })
+		end
+	end
+	refreshFilter()
+end
+
+for i, tabName in ipairs(TAB_ORDER) do
+	local btn = Instance.new("TextButton")
+	btn.Name = tabName
+	btn.LayoutOrder = i
+	btn.Size = UDim2.new(0, 0, 1, -6)
+	btn.AutomaticSize = Enum.AutomaticSize.X
+	btn.BackgroundColor3 = PAL.Card
+	btn.BorderSizePixel = 0
+	btn.Text = tabName
+	btn.TextColor3 = PAL.Sub
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.AutoButtonColor = false
+	btn.Parent = tabBar
+	round(btn, 99)
+	stroke(btn, PAL.Border, 1)
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 12)
+	pad.PaddingRight = UDim.new(0, 12)
+	pad.Parent = btn
+
+	btn.MouseButton1Click:Connect(function()
+		setTab(tabName)
+	end)
+	tabButtons[tabName] = btn
+end
+
+local function selectItem(entry)
+	if selected and selected.Card and selected.Card.Parent then
+		tween(selected.Card, 0.12, { BackgroundColor3 = PAL.Card })
+		tween(selected.Stroke, 0.12, { Color = PAL.Border })
+	end
+	selected = entry
+	tween(entry.Card, 0.12, { BackgroundColor3 = PAL.CardActive })
+	tween(entry.Stroke, 0.12, { Color = PAL.Rose })
+	nameBox.Text = entry.Key
+	iconBox.Text = entry.Icon.Image ~= "" and entry.Icon.Image or "No icon"
+end
+
+-- key = the REAL item id (the table key in BuyableAssets), never the Alias
+local function makeCard(key, data, category)
+	local id = key
+	local alias = type(data) == "table" and data.Alias or nil
+
+	local card = Instance.new("TextButton")
+	card.Name = key
+	card.Size = UDim2.new(0, 106, 0, 116)
+	card.BackgroundColor3 = PAL.Card
+	card.BorderSizePixel = 0
+	card.Text = ""
+	card.AutoButtonColor = false
+	card.Parent = gridScroll
+	round(card, 12)
+	local st = stroke(card, PAL.Border, 1)
+
+	local iconFrame = Instance.new("Frame")
+	iconFrame.Size = UDim2.new(0, 64, 0, 64)
+	iconFrame.Position = UDim2.new(0.5, -32, 0, 8)
+	iconFrame.BackgroundColor3 = PAL.Bg
+	iconFrame.BorderSizePixel = 0
+	iconFrame.Parent = card
+	round(iconFrame, 10)
+
+	local icon = Instance.new("ImageLabel")
+	icon.Size = UDim2.new(1, -8, 1, -8)
+	icon.Position = UDim2.new(0, 4, 0, 4)
+	icon.BackgroundTransparency = 1
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Parent = iconFrame
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -8, 0, 32)
+	label.Position = UDim2.new(0, 4, 1, -36)
+	label.BackgroundTransparency = 1
+	label.Text = key
+	label.TextColor3 = PAL.Text
+	label.Font = Enum.Font.GothamMedium
+	label.TextSize = 11
+	label.TextWrapped = true
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.Parent = card
+
+	local tabs = { All = true }
+	local isUnlisted = type(data) == "table" and data.Unlisted == true
+	if isUnlisted then
+		tabs["Unlisted Items"] = true
+	end
+	if not (isUnlisted and UNLISTED_ONLY_IN_UNLISTED_TAB) then
+		tabs[category] = true
+	end
+
+	local searchText = string.lower(key)
+	if alias then
+		searchText ..= " " .. string.lower(tostring(alias))
+	end
+
+	local entry = {
+		Card = card,
+		Stroke = st,
+		Icon = icon,
+		Key = key,
+		Tabs = tabs,
+		SearchText = searchText,
+	}
+
+	task.spawn(function()
+		local url = fetchIcon(id, data)
+		if url ~= "" and icon.Parent then
+			icon.Image = url
+			if selected == entry then
+				iconBox.Text = url
+			end
+		end
+	end)
+
+	card.MouseEnter:Connect(function()
+		if selected ~= entry then
+			tween(card, 0.12, { BackgroundColor3 = PAL.CardHover })
+			tween(st, 0.12, { Color = PAL.RoseSoft })
+		end
+	end)
+	card.MouseLeave:Connect(function()
+		if selected ~= entry then
+			tween(card, 0.12, { BackgroundColor3 = PAL.Card })
+			tween(st, 0.12, { Color = PAL.Border })
+		end
+	end)
+	card.MouseButton1Click:Connect(function()
+		selectItem(entry)
+	end)
+
+	table.insert(items, entry)
+end
+
+-- ==========================================
+-- CATALOG LOADING
+-- ==========================================
+local function addItem(k, v, source, seen)
+	if type(v) ~= "table" then
+		return
+	end
+	local key = k
+	if type(k) ~= "string" then
+		key = v.Id or v.AssetId or v.ItemId or v.Key or v.Name
+	end
+	if key == nil then
+		return
+	end
+	key = tostring(key)
+	source = source or v.Category or v.Type or v.Source
+	local uniqueKey = tostring(source) .. "|" .. key
+	if seen[uniqueKey] then
+		return
+	end
+	seen[uniqueKey] = true
+	makeCard(key, v, categorize(v, source))
+end
+
+local function collect(res, seen)
+	local count = 0
+	for k, v in pairs(res) do
+		if type(v) == "table" then
+			if SOURCE_CATEGORIES[k] and v.Icon == nil then
+				-- a category table like BuyableAssets.Accessories
+				for name, data in pairs(v) do
+					addItem(name, data, k, seen)
+					count += 1
+				end
+			else
+				addItem(k, v, nil, seen)
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+local function loadCatalog()
+	local seen = {}
+	local total = 0
+
+	-- 1) Try the BuyableAssets module directly
+	local mod = findRemote("BuyableAssets")
+	if mod and mod:IsA("ModuleScript") then
+		local ok, res = pcall(require, mod)
+		if ok and type(res) == "table" then
+			total = collect(res, seen)
+		end
+	end
+
+	-- 2) Fall back to the remotes
+	if total == 0 then
+		for _, rf in ipairs({ remotes.GetDetailedAssets, remotes.GetInventoryCategoryItems }) do
+			local ok, res = invokeRF(rf)
+			if ok and type(res) == "table" and next(res) ~= nil then
+				total = collect(res, seen)
+				if total > 0 then
+					break
+				end
+			end
+		end
+	end
+
+	setTab("All")
+end
+
+searchInput:GetPropertyChangedSignal("Text"):Connect(refreshFilter)
+
+task.spawn(loadCatalog)
