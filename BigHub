@@ -3,6 +3,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CoreGui = game:GetService("CoreGui")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local TextService = game:GetService("TextService")
 
 local UNLISTED_ONLY_IN_UNLISTED_TAB = false
 
@@ -33,6 +34,7 @@ local remotes = {
 	GetInventoryCategoryItems = findRemote("GetInventoryCategoryItems"),
 	FetchAssetIcon = findRemote("FetchAssetIcon"),
 	GetAssetIcons = findRemote("GetAssetIcons"),
+	GetDetailedAsset = findRemote("GetDetailedAsset"),
 }
 
 local function invokeRF(rf, ...)
@@ -133,6 +135,130 @@ local function categorize(data, source)
 end
 
 -- ==========================================
+-- SPAWNING (based on the inspect/spawn script)
+-- ==========================================
+local function deepPrint(t, indent)
+	indent = indent or 0
+	local prefix = string.rep("  ", indent)
+	if typeof(t) ~= "table" then
+		print(prefix .. tostring(t))
+		return
+	end
+	for k, v in pairs(t) do
+		if typeof(v) == "table" then
+			print(prefix .. tostring(k) .. " = {")
+			deepPrint(v, indent + 1)
+			print(prefix .. "}")
+		else
+			print(prefix .. tostring(k) .. " = " .. tostring(v))
+		end
+	end
+end
+
+local function getItemCFrame(item)
+	if item:IsA("Model") then
+		local primary = item.PrimaryPart or item:FindFirstChildWhichIsA("BasePart", true)
+		return primary and primary.CFrame
+	elseif item:IsA("BasePart") then
+		return item.CFrame
+	end
+	return nil
+end
+
+local function setItemCFrame(item, newCFrame)
+	if item:IsA("Model") then
+		if not item.PrimaryPart then
+			item.PrimaryPart = item:FindFirstChildWhichIsA("BasePart", true)
+		end
+		if item.PrimaryPart then
+			item:PivotTo(newCFrame)
+		end
+	elseif item:IsA("BasePart") then
+		item.CFrame = newCFrame
+	end
+end
+
+local function spawnAndInspectAsset(targetAssetId)
+	local character = player.Character or player.CharacterAdded:Wait()
+	local rootPart = character:WaitForChild("HumanoidRootPart")
+
+	local ok, assetData = invokeRF(remotes.GetDetailedAsset, targetAssetId, nil, true)
+	if not ok or typeof(assetData) ~= "table" then
+		warn("Failed to retrieve valid asset details for ID:", targetAssetId)
+		return false
+	end
+
+	print("--- Detailed Asset Data for ID: " .. tostring(targetAssetId) .. " ---")
+	print("{")
+	deepPrint(assetData, 1)
+	print("}")
+
+	if not assetData.ItemModels then
+		warn("No ItemModels found in asset data for ID:", targetAssetId)
+		return false
+	end
+
+	local folderName = tostring(targetAssetId)
+	local existingFolder = workspace:FindFirstChild(folderName)
+	if existingFolder then
+		existingFolder:Destroy()
+	end
+
+	local spawnFolder = Instance.new("Folder")
+	spawnFolder.Name = folderName
+	spawnFolder.Parent = workspace
+
+	local targetGroupCFrame = rootPart.CFrame * CFrame.new(0, 2, -6)
+
+	local baseOriginalCFrame = nil
+	for _, itemModel in pairs(assetData.ItemModels) do
+		local originalCFrame = getItemCFrame(itemModel)
+		if originalCFrame then
+			baseOriginalCFrame = originalCFrame
+			break
+		end
+	end
+	if not baseOriginalCFrame then
+		baseOriginalCFrame = CFrame.new()
+	end
+
+	local spawned = 0
+	for _, itemModel in pairs(assetData.ItemModels) do
+		local cloned = itemModel:Clone()
+
+		if cloned:IsA("Folder") then
+			local newModel = Instance.new("Model")
+			newModel.Name = cloned.Name
+			for _, child in pairs(cloned:GetChildren()) do
+				child.Parent = newModel
+			end
+			cloned:Destroy()
+			cloned = newModel
+		end
+
+		local originalCFrame = getItemCFrame(cloned)
+		if originalCFrame then
+			local relativeOffset = baseOriginalCFrame:ToObjectSpace(originalCFrame)
+			setItemCFrame(cloned, targetGroupCFrame * relativeOffset)
+		else
+			setItemCFrame(cloned, targetGroupCFrame)
+		end
+
+		for _, descendant in pairs(cloned:GetDescendants()) do
+			if descendant:IsA("BasePart") then
+				descendant.Anchored = true
+			end
+		end
+
+		cloned.Parent = spawnFolder
+		spawned += 1
+	end
+
+	print("Spawned " .. spawned .. " items into Workspace folder: " .. spawnFolder.Name)
+	return true
+end
+
+-- ==========================================
 -- MIDNIGHT VIOLET & ROSE UI
 -- ==========================================
 local PAL = {
@@ -178,13 +304,13 @@ screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.DisplayOrder = 999999
 screenGui.Parent = parentTarget
 
-local SIZE_FULL = UDim2.new(0, 490, 0, 540)
+local SIZE_FULL = UDim2.new(0, 490, 0, 560)
 local SIZE_MINI = UDim2.new(0, 280, 0, 44)
 
 local frame = Instance.new("Frame")
 frame.Name = "ItemBrowser"
 frame.Size = SIZE_FULL
-frame.Position = UDim2.new(0.5, -245, 0.5, -270)
+frame.Position = UDim2.new(0.5, -245, 0.5, -280)
 frame.BackgroundColor3 = PAL.Bg
 frame.BorderSizePixel = 0
 frame.Active = true
@@ -227,10 +353,10 @@ local minBtn = Instance.new("TextButton")
 minBtn.Size = UDim2.new(0, 26, 0, 26)
 minBtn.Position = UDim2.new(1, -60, 0.5, -13)
 minBtn.BackgroundColor3 = PAL.Card
-minBtn.Text = "—"
+minBtn.Text = "-"
 minBtn.TextColor3 = PAL.Text
 minBtn.Font = Enum.Font.GothamBold
-minBtn.TextSize = 12
+minBtn.TextSize = 14
 minBtn.Parent = head
 round(minBtn, 99)
 stroke(minBtn, PAL.Border, 1)
@@ -239,7 +365,7 @@ local closeBtn = Instance.new("TextButton")
 closeBtn.Size = UDim2.new(0, 26, 0, 26)
 closeBtn.Position = UDim2.new(1, -30, 0.5, -13)
 closeBtn.BackgroundColor3 = Color3.fromRGB(159, 18, 57)
-closeBtn.Text = "✕"
+closeBtn.Text = "X"
 closeBtn.TextColor3 = PAL.Text
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.TextSize = 12
@@ -304,30 +430,26 @@ searchInput.FocusLost:Connect(function()
 	tween(sStroke, 0.12, { Color = PAL.Border })
 end)
 
--- Category Tabs
-local tabBar = Instance.new("ScrollingFrame")
+-- Category Tabs (plain frame, wraps onto rows, fixed-width buttons)
+local tabBar = Instance.new("Frame")
 tabBar.Name = "Tabs"
-tabBar.Size = UDim2.new(1, -28, 0, 32)
+tabBar.Size = UDim2.new(1, -28, 0, 58)
 tabBar.Position = UDim2.new(0, 14, 0, 100)
 tabBar.BackgroundTransparency = 1
 tabBar.BorderSizePixel = 0
-tabBar.ScrollBarThickness = 3
-tabBar.ScrollBarImageColor3 = PAL.Rose
-tabBar.ScrollingDirection = Enum.ScrollingDirection.X
-tabBar.AutomaticCanvasSize = Enum.AutomaticSize.X
-tabBar.CanvasSize = UDim2.new(0, 0, 0, 0)
 tabBar.Parent = frame
 
 local tabLayout = Instance.new("UIListLayout")
 tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Wraps = true
 tabLayout.Padding = UDim.new(0, 6)
 tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.Parent = tabBar
 
 -- Grid of Item Name + Icon Cards
 local gridScroll = Instance.new("ScrollingFrame")
-gridScroll.Size = UDim2.new(1, -28, 1, -188)
-gridScroll.Position = UDim2.new(0, 14, 0, 140)
+gridScroll.Size = UDim2.new(1, -28, 1, -218)
+gridScroll.Position = UDim2.new(0, 14, 0, 166)
 gridScroll.BackgroundColor3 = PAL.Surface
 gridScroll.BorderSizePixel = 0
 gridScroll.ScrollBarThickness = 4
@@ -351,10 +473,10 @@ layout.CellPadding = UDim2.new(0, 9, 0, 9)
 layout.SortOrder = Enum.SortOrder.Name
 layout.Parent = gridScroll
 
--- Footer: copyable textboxes (Item ID + Icon ID)
+-- Footer: item id box + icon id box + spawn button
 local footer = Instance.new("Frame")
 footer.Size = UDim2.new(1, -28, 0, 30)
-footer.Position = UDim2.new(0, 14, 1, -38)
+footer.Position = UDim2.new(0, 14, 1, -40)
 footer.BackgroundTransparency = 1
 footer.Parent = frame
 
@@ -380,20 +502,33 @@ local function makeCopyBox(xScale, xOff, wScale, wOff, placeholder)
 	box.TextSize = 11
 	box.TextXAlignment = Enum.TextXAlignment.Left
 	box.ClearTextOnFocus = false
-	box.TextEditable = false -- selectable + copyable, not editable
+	box.TextEditable = false -- selectable + copyable
 	box.TextTruncate = Enum.TextTruncate.AtEnd
 	box.Parent = holder
 	return box
 end
 
-local nameBox = makeCopyBox(0, 0, 0.5, -3, "Item ID (click an item)")
-local iconBox = makeCopyBox(0.5, 3, 0.5, -3, "Icon ID")
+local idBox = makeCopyBox(0, 0, 0.4, -3, "Item ID (click an item)")
+local iconBox = makeCopyBox(0.4, 3, 0.35, -6, "Icon ID")
+
+local spawnBtn = Instance.new("TextButton")
+spawnBtn.Size = UDim2.new(0.25, -3, 1, 0)
+spawnBtn.Position = UDim2.new(0.75, 3, 0, 0)
+spawnBtn.BackgroundColor3 = PAL.Rose
+spawnBtn.BorderSizePixel = 0
+spawnBtn.Text = "Spawn"
+spawnBtn.TextColor3 = PAL.Bg
+spawnBtn.Font = Enum.Font.GothamBold
+spawnBtn.TextSize = 12
+spawnBtn.AutoButtonColor = true
+spawnBtn.Parent = footer
+round(spawnBtn, 99)
 
 local isMini = false
 minBtn.MouseButton1Click:Connect(function()
 	isMini = not isMini
 	tween(frame, 0.2, { Size = isMini and SIZE_MINI or SIZE_FULL })
-	minBtn.Text = isMini and "+" or "—"
+	minBtn.Text = isMini and "+" or "-"
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
@@ -438,11 +573,12 @@ local function setTab(name)
 end
 
 for i, tabName in ipairs(TAB_ORDER) do
+	local width = TextService:GetTextSize(tabName, 11, Enum.Font.GothamBold, Vector2.new(1000, 100)).X + 26
+
 	local btn = Instance.new("TextButton")
 	btn.Name = tabName
 	btn.LayoutOrder = i
-	btn.Size = UDim2.new(0, 0, 1, -6)
-	btn.AutomaticSize = Enum.AutomaticSize.X
+	btn.Size = UDim2.new(0, width, 0, 26)
 	btn.BackgroundColor3 = PAL.Card
 	btn.BorderSizePixel = 0
 	btn.Text = tabName
@@ -453,11 +589,6 @@ for i, tabName in ipairs(TAB_ORDER) do
 	btn.Parent = tabBar
 	round(btn, 99)
 	stroke(btn, PAL.Border, 1)
-
-	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 12)
-	pad.PaddingRight = UDim.new(0, 12)
-	pad.Parent = btn
 
 	btn.MouseButton1Click:Connect(function()
 		setTab(tabName)
@@ -473,17 +604,40 @@ local function selectItem(entry)
 	selected = entry
 	tween(entry.Card, 0.12, { BackgroundColor3 = PAL.CardActive })
 	tween(entry.Stroke, 0.12, { Color = PAL.Rose })
-	nameBox.Text = entry.Key
+	idBox.Text = entry.Key -- the real item id
 	iconBox.Text = entry.Icon.Image ~= "" and entry.Icon.Image or "No icon"
 end
 
--- key = the REAL item id (the table key in BuyableAssets), never the Alias
+local spawning = false
+spawnBtn.MouseButton1Click:Connect(function()
+	if spawning then
+		return
+	end
+	if not selected then
+		spawnBtn.Text = "Select item"
+		task.delay(1.2, function()
+			spawnBtn.Text = "Spawn"
+		end)
+		return
+	end
+	spawning = true
+	spawnBtn.Text = "Spawning..."
+	task.spawn(function()
+		local ok, result = pcall(spawnAndInspectAsset, selected.Key)
+		spawnBtn.Text = (ok and result) and "Spawned!" or "Failed"
+		task.wait(1.2)
+		spawnBtn.Text = "Spawn"
+		spawning = false
+	end)
+end)
+
+-- key = the REAL item id (table key in BuyableAssets); grid shows Alias if it has one
 local function makeCard(key, data, category)
-	local id = key
 	local alias = type(data) == "table" and data.Alias or nil
+	local displayName = alias and tostring(alias) or key
 
 	local card = Instance.new("TextButton")
-	card.Name = key
+	card.Name = displayName .. "|" .. key
 	card.Size = UDim2.new(0, 106, 0, 116)
 	card.BackgroundColor3 = PAL.Card
 	card.BorderSizePixel = 0
@@ -512,7 +666,7 @@ local function makeCard(key, data, category)
 	label.Size = UDim2.new(1, -8, 0, 32)
 	label.Position = UDim2.new(0, 4, 1, -36)
 	label.BackgroundTransparency = 1
-	label.Text = key
+	label.Text = displayName
 	label.TextColor3 = PAL.Text
 	label.Font = Enum.Font.GothamMedium
 	label.TextSize = 11
@@ -529,22 +683,17 @@ local function makeCard(key, data, category)
 		tabs[category] = true
 	end
 
-	local searchText = string.lower(key)
-	if alias then
-		searchText ..= " " .. string.lower(tostring(alias))
-	end
-
 	local entry = {
 		Card = card,
 		Stroke = st,
 		Icon = icon,
 		Key = key,
 		Tabs = tabs,
-		SearchText = searchText,
+		SearchText = string.lower(key .. " " .. displayName),
 	}
 
 	task.spawn(function()
-		local url = fetchIcon(id, data)
+		local url = fetchIcon(key, data)
 		if url ~= "" and icon.Parent then
 			icon.Image = url
 			if selected == entry then
@@ -601,7 +750,6 @@ local function collect(res, seen)
 	for k, v in pairs(res) do
 		if type(v) == "table" then
 			if SOURCE_CATEGORIES[k] and v.Icon == nil then
-				-- a category table like BuyableAssets.Accessories
 				for name, data in pairs(v) do
 					addItem(name, data, k, seen)
 					count += 1
@@ -619,7 +767,6 @@ local function loadCatalog()
 	local seen = {}
 	local total = 0
 
-	-- 1) Try the BuyableAssets module directly
 	local mod = findRemote("BuyableAssets")
 	if mod and mod:IsA("ModuleScript") then
 		local ok, res = pcall(require, mod)
@@ -628,7 +775,6 @@ local function loadCatalog()
 		end
 	end
 
-	-- 2) Fall back to the remotes
 	if total == 0 then
 		for _, rf in ipairs({ remotes.GetDetailedAssets, remotes.GetInventoryCategoryItems }) do
 			local ok, res = invokeRF(rf)
