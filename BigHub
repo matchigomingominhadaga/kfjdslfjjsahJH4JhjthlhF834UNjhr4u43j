@@ -14,7 +14,7 @@ local playerGui = (player and player:FindFirstChildOfClass("PlayerGui"))
 local parentTarget = playerGui or CoreGui
 
 pcall(function()
-	local old = parentTarget:FindFirstChild("RHAssetLoaderUI")
+	local old = parentTarget:FindFirstChild("ScreenGui")
 	if old then
 		old:Destroy()
 	end
@@ -389,7 +389,7 @@ local function tween(inst, t, goal)
 end
 
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "RHAssetLoaderUI"
+screenGui.Name = "ScreenGui"
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.DisplayOrder = 999999
