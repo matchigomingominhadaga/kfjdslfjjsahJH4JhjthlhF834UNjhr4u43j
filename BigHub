@@ -2,7 +2,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CoreGui = game:GetService("CoreGui")
 local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
+local UserInputService = game:GetService("UserInputService")f
 local TextService = game:GetService("TextService")
 local Lighting = game:GetService("Lighting")
 
@@ -282,7 +282,14 @@ local function deepPrintToString(t, indent)
 end
 
 local function saveAsset(itemKey, catalogData)
-	local safeName = (string.gsub(itemKey, "&", "_"))
+	local safeName = string.gsub(itemKey, "&", "_")
+	safeName = string.gsub(safeName, '[\\/:%*%?"<>|%c]', " ") -- unusable characters -> space
+	safeName = string.gsub(safeName, "^%s+", "")              -- no leading spaces
+	safeName = string.gsub(safeName, "[%s%.]+$", "")          -- no trailing spaces or dots
+	if safeName == "" then
+		safeName = "Unnamed"
+	end
+
 	local modelFile = safeName                 -- header + pieces: NO _ItemData
 	local dataFile = safeName .. "_ItemData"   -- buyableassets info: _ItemData
 
