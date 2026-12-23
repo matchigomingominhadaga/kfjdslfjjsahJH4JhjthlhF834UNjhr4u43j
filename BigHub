@@ -289,6 +289,7 @@ local function saveAsset(itemKey, catalogData)
 	if safeName == "" then
 		safeName = "Unnamed"
 	end
+	warn("[SAVE v2] file name:", safeName)
 
 	local modelFile = safeName                 -- header + pieces: NO _ItemData
 	local dataFile = safeName .. "_ItemData"   -- buyableassets info: _ItemData
